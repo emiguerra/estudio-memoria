@@ -1,1 +1,6 @@
-{}
+{
+  "tipografia": {
+    "cuerpo": 10.0,
+    "interlineado": 14
+  }
+}

@@ -494,20 +494,25 @@
     if (g.tipo === 'si_no') el.querySelector('input[type=checkbox]').onchange = e => fijar(e.target.checked);
     el.querySelector('.reset').onclick = () => { fijar(g.defecto); pintarReglas(); };
   }
-  let tReglas, enVuelo = 0;
-  function programarReglas() { clearTimeout(tReglas); trabajando(true, 'Esperando…'); tReglas = setTimeout(enviarReglas, 450); }
+  // Compila solo cuando dejas de mover algo (espera ESPERA_MS) y nunca dos veces a la vez:
+  // mientras compila, los cambios se acumulan y al terminar manda el último estado.
+  const ESPERA_MS = 1200;
+  let tReglas, compilando = false, pendiente = false;
+  function programarReglas() { clearTimeout(tReglas); trabajando(true, 'Esperando…'); tReglas = setTimeout(disparar, ESPERA_MS); }
+  function disparar() { if (compilando) { pendiente = true; return; } enviarReglas(); }
   async function enviarReglas() {
-    const mio = ++enVuelo; trabajando(true);
+    compilando = true; pendiente = false; trabajando(true, 'Compilando…');
     try {
       const d = await api('/api/reglas', { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(S.reglas) });
-      if (mio !== enVuelo) return;            // llegó un cambio más nuevo: gana el último
       S.bueno = JSON.parse(JSON.stringify(S.reglas));
       pintarEstado(d.estado);
     } catch (e) {
-      if (mio !== enVuelo) return;
       trabajando(false); pintarEstado();
       S.reglas = JSON.parse(JSON.stringify(S.bueno || {})); pintarReglas();   // vuelve a lo último que compiló
       if (e.detalle) mostrarErrores(e.message, e.detalle); else toast(e.message, true);
+    } finally {
+      compilando = false;
+      if (pendiente) enviarReglas();   // hubo cambios mientras compilaba: manda el último
     }
   }
   $('#b-restaurar').onclick = () => { if (!confirm('¿Volver todas las reglas a los valores originales del sistema?')) return; S.reglas = {}; pintarReglas(); programarReglas(); };
@@ -577,7 +582,7 @@
       <div class="tarjeta"><button class="mini" data-lam="${x.id}" aria-label="Ver ${esc(x.nombre)}"><span class="cargando">cargando…</span></button>
         <div class="info"><div class="nom">${esc(x.nombre)}</div><div class="id">${x.id}</div>
           <div class="usos">${x.usos.length ? x.usos.map(u => `<span class="en-uso">en §${esc(u)}</span>`).join('') : '<span>sin usar</span>'}</div>
-          <div class="bts"><button class="btn chico" data-ins="fig:${x.id}">Insertar</button>${x.lado ? `<button class="btn chico fantasma" data-ins="lado:${x.id}" title="El texto anterior va a la izquierda y el diagrama a la derecha">Al costado</button>` : ''}</div>
+          <div class="bts"><button class="btn chico" data-ins="${x.marcador||'fig'}:${x.id}">Insertar</button>${x.lado ? `<button class="btn chico fantasma" data-ins="lado:${x.id}" title="El texto anterior va a la izquierda y el diagrama a la derecha">Al costado</button>` : ''}</div>
         </div></div>`).join('')}</div>`).join('');
     // miniaturas de a una, para no saturar el servidor
     const minis = [...document.querySelectorAll('[data-lam]')];

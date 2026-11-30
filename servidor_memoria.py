@@ -25,7 +25,8 @@ from urllib.parse import urlparse, parse_qs, unquote
 EDITOR = os.path.dirname(os.path.abspath(__file__))
 DIAG = os.path.dirname(EDITOR)                 # diagramacion/
 PROY = os.path.dirname(DIAG)                   # memoria/  (raíz de Typst)
-LIMPIAS = os.path.join(DIAG, "limpias")
+DOC = "v2/memoria-v2.typ"                      # documento activo (antes: memoria.typ)
+LIMPIAS = os.path.join(DIAG, "v2", "texto")    # texto de los capítulos (antes: diagramacion/limpias)
 IMAGENES = os.path.join(DIAG, "imagenes")
 FOTOS_SESION = os.path.join(DIAG, "fotos-sesion")
 HISTORIAL = os.path.join(EDITOR, "historial")
@@ -114,7 +115,7 @@ def validar_reglas(cand):
 
 # ── compilación ────────────────────────────────────────────────────────────────
 LOCK = threading.Lock()
-ESTADO = {"generacion": 0, "paginas": 0, "advertencias": [], "error": None, "segundos": 0,
+ESTADO = {"generacion": int(time.time()), "paginas": 0, "advertencias": [], "error": None, "segundos": 0,
           "hora": None, "mapa": [], "palabras": 0, "pdf_bytes": None}
 
 def typst(args, timeout=240):
@@ -160,13 +161,13 @@ def compilar_miniaturas():
     destino = os.path.join(CACHE, f"g{gen}")
     os.makedirs(destino, exist_ok=True)
     t0 = time.time()
-    rc, err = typst(["compile", "memoria.typ", os.path.join(destino, "m-{p}.png"), "--ppi", "16"])
+    rc, err = typst(["compile", DOC, os.path.join(destino, "m-{p}.png"), "--ppi", "16"])
     if rc != 0:
         shutil.rmtree(destino, ignore_errors=True)
         return False, err
     n = len([f for f in os.listdir(destino) if f.startswith("m-")])
     try:
-        mapa = json.loads(subprocess.run([TYPST, "query", "memoria.typ", "<mapa-paginas>", "--field", "value", "--one",
+        mapa = json.loads(subprocess.run([TYPST, "query", DOC, "<mapa-paginas>", "--field", "value", "--one",
                                           "--font-path", os.path.join(DIAG, "fonts"), "--root", PROY],
                                          cwd=DIAG, capture_output=True, text=True, timeout=240).stdout)
     except Exception:
@@ -187,7 +188,7 @@ def pagina_png(gen, p):
     if not os.path.exists(ruta):
         with LOCK:
             if not os.path.exists(ruta):
-                rc, err = typst(["compile", "memoria.typ", os.path.join(destino, "p-{p}.png"),
+                rc, err = typst(["compile", DOC, os.path.join(destino, "p-{p}.png"),
                                  "--ppi", "110", "--pages", str(p)])
                 if rc != 0:
                     return None
@@ -202,7 +203,7 @@ def recompilar():
 
 # ── capítulos ──────────────────────────────────────────────────────────────────
 def capitulos():
-    src = open(os.path.join(DIAG, "memoria.typ"), encoding="utf-8").read()
+    src = open(os.path.join(DIAG, DOC), encoding="utf-8").read()
     caps = [{"num": "00", "titulo": "Resumen y abstract", "archivo": "00-resumen.md"}]
     for num, tit, arch in re.findall(r'\("([0-9a-z]+)",\s*"([^"]+)",\s*"([^"]+\.md)"\)', src):
         caps.append({"num": num, "titulo": tit, "archivo": arch})
@@ -239,25 +240,33 @@ NOMBRES_APP = {
 }
 
 def catalogo_lista():
-    lam = open(os.path.join(DIAG, "laminas.typ"), encoding="utf-8").read()
-    fotos = open(os.path.join(DIAG, "fotos.typ"), encoding="utf-8").read()
     items = []
-    for fid, tit in re.findall(r'^\s*"([a-z0-9-]+)":\s*\("([^"]+)"', lam, re.M):
-        if fid == "arbol":      # el árbol vive como lámina Typst legible (arbol.typ)
-            continue
-        items.append({"id": fid, "nombre": tit, "grupo": "Diagramas", "lado": True})
-    items.append({"id": "arbol", "nombre": "Árbol de problemas", "grupo": "Diagramas", "lado": False})
-    items.append({"id": "identidad", "nombre": "Identidad visual (3 láminas)", "grupo": "Identidad", "lado": False})
-    for aid, nom in NOMBRES_APP.items():
-        items.append({"id": aid, "nombre": nom, "grupo": "Aplicación", "lado": False})
+    # Diagramas del estudio (v2/figs/*.svg), nombre desde diagramas-rastro.json. Se insertan como grilla:
+    try:
+        dj = json.load(open(os.path.join(PROY, "diagramas-rastro.json"), encoding="utf-8"))
+        nombres = {d["id"]: d.get("titulo") or d["id"] for d in dj.get("diagramas", [])}
+    except Exception:
+        nombres = {}
+    figs = os.path.join(DIAG, "v2", "figs")
+    if os.path.isdir(figs):
+        for fn in sorted(os.listdir(figs)):
+            if not fn.endswith(".svg"):
+                continue
+            fid = fn[:-4]
+            items.append({"id": fid, "nombre": nombres.get(fid, fid), "grupo": "Diagramas (estudio)", "lado": False, "marcador": "grilla"})
+    # Láminas diseñadas (identidad, pantallas, ícono, fotos): se insertan como fig:
+    items.append({"id": "identidad", "nombre": "Identidad visual (3 láminas)", "grupo": "Identidad", "lado": False, "marcador": "fig"})
+    for aid in ("app-esquemas", "app-pantallas", "app-icono"):
+        items.append({"id": aid, "nombre": NOMBRES_APP.get(aid, aid), "grupo": "Aplicación", "lado": False, "marcador": "fig"})
+    fotos = open(os.path.join(DIAG, "fotos.typ"), encoding="utf-8").read()
     for fid, rot in re.findall(r'^\s*"(foto-[a-z]+)":\s*\("([^"]+)"', fotos, re.M):
-        items.append({"id": fid, "nombre": rot, "grupo": "Fotos del testeo", "lado": False})
-    # dónde se usa cada una
+        items.append({"id": fid, "nombre": rot, "grupo": "Fotos del testeo", "lado": False, "marcador": "fig"})
+    # dónde se usa cada una (en v2/texto)
     usos = {}
     for f in sorted(os.listdir(LIMPIAS)):
         if f.endswith(".md"):
             t = open(os.path.join(LIMPIAS, f), encoding="utf-8").read()
-            for m in re.finditer(r"<!-- (?:fig|lado):\s*([a-z0-9-]+) -->", t):
+            for m in re.finditer(r"<!-- (?:fig|lado|grilla):\s*([a-z0-9+-]+) -->", t):
                 usos.setdefault(m.group(1), []).append(f[:3].rstrip("-"))
     for it in items:
         it["usos"] = sorted(set(usos.get(it["id"], [])))
@@ -267,7 +276,7 @@ CAT_LOCK = threading.Lock()
 
 def miniatura_lamina(lid):
     """PNG de la primera página de una lámina, en caché según las fuentes .typ."""
-    if not re.fullmatch(r"[a-z0-9-]+", lid):
+    if not re.fullmatch(r"[a-z0-9+-]+", lid):
         raise PermissionError("id inválido")
     fuentes = [os.path.join(DIAG, f) for f in os.listdir(DIAG) if f.endswith(".typ")] + [REGLAS]
     sello = hashlib.sha1("".join(f"{os.path.getmtime(f):.0f}" for f in sorted(fuentes)).encode()).hexdigest()[:10]
@@ -279,8 +288,15 @@ def miniatura_lamina(lid):
             return ruta
         os.makedirs(os.path.dirname(ruta), exist_ok=True)
         src = os.path.join(CATALOGO_TYP, f"{lid}.typ")
-        with open(src, "w", encoding="utf-8") as f:
-            f.write('#import "/diagramacion/laminas.typ": *\n#show: conf\n#lamina-por-id("' + lid + '")\n')
+        svg = os.path.join(DIAG, "v2", "figs", lid + ".svg")
+        if os.path.exists(svg):
+            # diagrama del estudio: SVG sobre página oscura
+            with open(src, "w", encoding="utf-8") as f:
+                f.write('#set page(width: 660pt, height: 480pt, margin: 24pt, fill: rgb("#121210"))\n'
+                        '#align(center + horizon, image("/diagramacion/v2/figs/' + lid + '.svg", width: 100%, height: 100%, fit: "contain"))\n')
+        else:
+            with open(src, "w", encoding="utf-8") as f:
+                f.write('#import "/diagramacion/laminas.typ": *\n#show: conf\n#lamina-por-id("' + lid + '")\n')
         tmp = os.path.join(CACHE, "catalogo", f"_{lid}-{{p}}.png")
         rc, err = typst(["compile", os.path.relpath(src, DIAG), tmp, "--ppi", "34", "--pages", "1"])
         hecho = tmp.replace("{p}", "1")
@@ -401,6 +417,9 @@ class H(BaseHTTPRequestHandler):
         self.send_header("Content-Type", tipo)
         self.send_header("Content-Length", str(len(cuerpo)))
         self.send_header("Cache-Control", "max-age=86400" if cache else "no-store")
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, PUT, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
         self.end_headers()
         self.wfile.write(cuerpo)
 
@@ -461,9 +480,30 @@ class H(BaseHTTPRequestHandler):
         except Exception as e:
             traceback.print_exc(); self.responder(500, {"error": str(e)})
 
+    def do_OPTIONS(self):
+        self.responder(200, {"ok": True})
+
     def do_PUT(self):
         try:
             u = urlparse(self.path); q = {k: v[0] for k, v in parse_qs(u.query).items()}
+            if u.path == "/api/grilla":
+                datos = self.json_body()
+                if not isinstance(datos, dict) or "boxesByPageKey" not in datos:
+                    return self.responder(422, {"error": "JSON de grilla inválido (falta boxesByPageKey)."})
+                destino = os.path.join(DIAG, "grilla", "grilla-rastro.json")
+                with LOCK:
+                    previo = open(destino, encoding="utf-8").read() if os.path.exists(destino) else None
+                    os.makedirs(os.path.dirname(destino), exist_ok=True)
+                    with open(destino, "w", encoding="utf-8") as f:
+                        json.dump(datos, f, ensure_ascii=False, indent=2)
+                    ok, err = compilar_miniaturas()
+                    if not ok:
+                        if previo is not None:
+                            with open(destino, "w", encoding="utf-8") as f:
+                                f.write(previo)
+                        return self.responder(422, {"error": "Con esa grilla el documento no compila. No se guardó.",
+                                                    "detalle": [x["texto"] for x in resumir_stderr(err)]})
+                return self.responder(200, {"ok": True, "paginas": ESTADO.get("paginas")})
             if u.path == "/api/reglas":
                 cand, errores = validar_reglas(self.json_body())
                 if errores:
@@ -522,7 +562,7 @@ class H(BaseHTTPRequestHandler):
                 return self.responder(200, {"ok": True, "reglas": leer_reglas(), "estado": ESTADO})
             if u.path == "/api/exportar":
                 with LOCK:
-                    rc, err = typst(["compile", "memoria.typ", PDF_FINAL])
+                    rc, err = typst(["compile", DOC, PDF_FINAL])
                 if rc != 0:
                     return self.responder(422, {"error": "No se pudo exportar.", "detalle": [x["texto"] for x in resumir_stderr(err)]})
                 return self.responder(200, {"ok": True, "bytes": os.path.getsize(PDF_FINAL)})

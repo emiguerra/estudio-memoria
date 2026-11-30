@@ -86,3 +86,10 @@ Para agregar una regla nueva se suma a `esquema.json` y se lee en Typst como
 ---
 
 Emilia Guerra · Memoria de título, Diseño, UDP · 2026
+
+## Apunta a la v2 (30 nov 2026)
+
+El servidor compila `v2/memoria-v2.typ` y edita `v2/texto/*.md` (antes: `memoria.typ` y
+`limpias/`). El catálogo de Láminas muestra los 32 diagramas del estudio (`v2/figs/`), que se
+insertan como `<!-- grilla:id -->`. La pestaña Reglas tiene el grupo «Diagramación v2» con los
+interruptores de intro sola y diagrama junto al texto. Respaldos del cambio en `historial/`.
